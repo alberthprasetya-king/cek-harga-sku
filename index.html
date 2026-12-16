@@ -391,8 +391,8 @@ function productCard(product) {
     <dl>
       <div><dt>Kode SKU</dt><dd></dd></div>
       <div><dt>Barcode</dt><dd></dd></div>
+      <div class="price store"><dt>Harga modal + PPN / satuan</dt><dd></dd></div>
       <div class="price rsp"><dt>RSP (termasuk PPN)</dt><dd></dd></div>
-      <div class="price store"><dt>Harga toko + PPN / satuan</dt><dd></dd></div>
     </dl>
     <div class="margin-reference"><span>Margin pada RSP</span><strong class="rsp-margin"></strong></div>
     <div class="actual-calculator">
@@ -407,11 +407,11 @@ function productCard(product) {
       <p class="actual-error" hidden>Masukkan harga jual di atas Rp0, misalnya 25.000.</p>
     </div>`;
   card.querySelector('h3').textContent = product.name;
-  const [code, barcode, rsp, storePrice] = card.querySelectorAll('dd');
+  const [code, barcode, storePrice, rsp] = card.querySelectorAll('dd');
   code.textContent = product.code;
   barcode.textContent = product.barcode;
-  rsp.textContent = rupiahFormat.format(product.rsp);
   storePrice.textContent = rupiahFormat.format(product.storePrice);
+  rsp.textContent = rupiahFormat.format(product.rsp);
   showMargin(card.querySelector('.rsp-margin'), product.rsp, product.storePrice);
   attachActualMargin(card, product);
   if (barcodesWithDifferentPrices.has(product.barcodeKey)) {
