@@ -14,6 +14,93 @@ dialog{width:min(100% - 28px,560px);max-height:calc(100dvh - 28px);padding:20px;
 @media(max-width:345px){.shell{width:calc(100% - 22px)}.app-name{font-size:1rem}.app-icon{width:39px;height:39px}.identity{gap:7px}}
 
 .card dl .price.rsp{background:#f2f5fc}.card dl .price.store{background:#e7eeff}.card .effective-date{margin:10px 0 0;color:var(--muted);font-size:.82rem}
+
+.margin-reference {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  margin-top: 11px;
+  padding: 0 2px;
+  font-size: .9rem;
+  font-weight: 650;
+}
+
+.margin-reference strong,
+.actual-margin {
+  color: var(--margin-color, var(--ink));
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+[data-sign="positive"] { --margin-color: #166048; }
+[data-sign="negative"] { --margin-color: #a32538; }
+
+.actual-calculator {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+
+.actual-label {
+  display: block;
+  margin: 0 0 6px;
+  font-size: .9rem;
+  font-weight: 650;
+}
+
+.actual-computation {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  align-items: stretch;
+  gap: 8px;
+}
+
+.actual-field {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 48px;
+  padding: 0 9px;
+  border: 1px solid #a4b4d3;
+  border-radius: 10px;
+  background: #fff;
+  color: var(--muted);
+}
+
+.actual-field:focus-within {
+  outline: 2px solid #5479cd;
+  outline-offset: 1px;
+}
+
+.actual-field:has([aria-invalid="true"]) { border-color: #a32538; }
+
+.actual-input {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 0;
+  border: 0;
+  outline: 0;
+  color: var(--ink);
+  background: transparent;
+  font: inherit;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.actual-result {
+  display: grid;
+  align-content: center;
+  gap: 1px;
+  border-radius: 10px;
+  padding: 5px 8px;
+  background: #edf3fa;
+}
+
+.actual-result span { color: var(--muted); font-size: .78rem; }
+.actual-margin { font-size: 1.05rem; }
+.actual-error { color: #a32538; margin: 7px 0 0; font-size: .82rem; }
 </style>
 <title>Cek Harga SKU</title>
 </head>
@@ -32,7 +119,7 @@ dialog{width:min(100% - 28px,560px);max-height:calc(100dvh - 28px);padding:20px;
 </header>
 <main class="shell">
   <section class="lookup" aria-labelledby="page-title">
-    <div class="lookup-copy"><h1 id="page-title">Cari produk</h1><p>Cek RSP dan harga toko per satuan.</p></div>
+    <div class="lookup-copy"><h1 id="page-title">Cari produk</h1><p>Cek harga dan margin untuk tiap SKU.</p></div>
     <button id="open-scanner" class="button scanner-button" type="button"><svg aria-hidden="true"><use href="#i-bars"/></svg>Scan barcode</button>
     <div class="search-wrap">
       <svg aria-hidden="true"><use href="#i-search"/></svg>
@@ -201,10 +288,16 @@ const numberFormat = new Intl.NumberFormat('id-ID');
 const rupiahFormat = new Intl.NumberFormat('id-ID', {
   style: 'currency', currency: 'IDR', minimumFractionDigits: 0, maximumFractionDigits: 2,
 });
+const priceInputFormat = new Intl.NumberFormat('id-ID', {maximumFractionDigits: 2});
+const marginFormat = new Intl.NumberFormat('id-ID', {
+  style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2,
+});
 const normalize = (value) => String(value ?? '').normalize('NFKC').toLowerCase().trim();
 const normalCode = (value) => normalize(value).replace(/[\s-]/g, '');
 const gtin = (value) => /^\d{8,14}$/.test(value) ? value.padStart(14, '0') : value;
 const batchSize = 30;
+const actualPrices = new Map();
+const actualPriceKey = (code) => `cek-harga-sku:harga-jual-aktual:${code}`;
 
 const catalog = JSON.parse(byId('catalog-data').textContent);
 const products = catalog.items.map(([code, name, barcode, rsp, storePrice, effectiveDate]) => ({
@@ -227,16 +320,100 @@ byId('source').textContent = `${catalog.filename} · ${catalog.sheet}`;
 let shown = batchSize;
 let exactScan = false;
 
+function parseSalePrice(text) {
+  const value = text.trim().replace(/^rp\s*/i, '');
+  if (!/^(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?$/.test(value)) return null;
+  const price = Number(value.replace(/\./g, '').replace(',', '.'));
+  return price > 0 && Number.isSafeInteger(Math.round(price * 100)) ? price : null;
+}
+
+function getActualPrice(code) {
+  if (actualPrices.has(code)) return actualPrices.get(code);
+  try {
+    const saved = Number(localStorage.getItem(actualPriceKey(code)));
+    return saved > 0 && Number.isFinite(saved) ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveActualPrice(code, price) {
+  actualPrices.set(code, price);
+  try {
+    if (price === null) localStorage.removeItem(actualPriceKey(code));
+    else localStorage.setItem(actualPriceKey(code), String(price));
+  } catch {
+    // Keep the price in memory for this visit when browser storage is unavailable.
+  }
+}
+
+function showMargin(output, sale, cost) {
+  const margin = sale > 0 && Number.isFinite(cost) && cost >= 0 ? (sale - cost) / sale : null;
+  output.textContent = margin === null ? '—' : marginFormat.format(margin);
+  output.dataset.sign = margin > 0 ? 'positive' : margin < 0 ? 'negative' : 'neutral';
+}
+
+function attachActualMargin(card, product) {
+  const input = card.querySelector('.actual-input');
+  const output = card.querySelector('.actual-margin');
+  const error = card.querySelector('.actual-error');
+  input.id = `harga-aktual-${product.code}`;
+  error.id = `${input.id}-error`;
+  card.querySelector('.actual-label').htmlFor = input.id;
+  output.setAttribute('for', input.id);
+  input.setAttribute('aria-describedby', error.id);
+  const saved = getActualPrice(product.code);
+  input.value = saved === null ? '' : priceInputFormat.format(saved);
+  showMargin(output, saved, product.storePrice);
+
+  input.addEventListener('input', () => {
+    const price = parseSalePrice(input.value);
+    showMargin(output, price, product.storePrice);
+    if (price !== null || input.value.trim() === '') saveActualPrice(product.code, price);
+    input.removeAttribute('aria-invalid');
+    error.hidden = true;
+  });
+  input.addEventListener('blur', () => {
+    const price = parseSalePrice(input.value);
+    const invalid = price === null && input.value.trim() !== '';
+    if (invalid) input.setAttribute('aria-invalid', 'true');
+    else input.removeAttribute('aria-invalid');
+    error.hidden = !invalid;
+    if (price !== null) input.value = priceInputFormat.format(price);
+  });
+}
+
 function productCard(product) {
   const card = document.createElement('article');
   card.className = 'card';
-  card.innerHTML = '<div class="product-name"><svg aria-hidden="true"><use href="#i-box"/></svg><h3></h3></div><dl><div><dt>Kode SKU</dt><dd></dd></div><div><dt>Barcode</dt><dd></dd></div><div class="price rsp"><dt>RSP (termasuk PPN)</dt><dd></dd></div><div class="price store"><dt>Harga toko + PPN / satuan</dt><dd></dd></div></dl>';
+  card.innerHTML = `
+    <div class="product-name"><svg aria-hidden="true"><use href="#i-box"/></svg><h3></h3></div>
+    <dl>
+      <div><dt>Kode SKU</dt><dd></dd></div>
+      <div><dt>Barcode</dt><dd></dd></div>
+      <div class="price rsp"><dt>RSP (termasuk PPN)</dt><dd></dd></div>
+      <div class="price store"><dt>Harga toko + PPN / satuan</dt><dd></dd></div>
+    </dl>
+    <div class="margin-reference"><span>Margin pada RSP</span><strong class="rsp-margin"></strong></div>
+    <div class="actual-calculator">
+      <label class="actual-label">Harga jual aktual / satuan</label>
+      <div class="actual-computation">
+        <div class="actual-field">
+          <span aria-hidden="true">Rp</span>
+          <input class="actual-input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" maxlength="24" placeholder="0">
+        </div>
+        <div class="actual-result"><span>Margin aktual</span><output class="actual-margin" aria-label="Margin aktual"></output></div>
+      </div>
+      <p class="actual-error" hidden>Masukkan harga jual di atas Rp0, misalnya 25.000.</p>
+    </div>`;
   card.querySelector('h3').textContent = product.name;
   const [code, barcode, rsp, storePrice] = card.querySelectorAll('dd');
   code.textContent = product.code;
   barcode.textContent = product.barcode;
   rsp.textContent = rupiahFormat.format(product.rsp);
   storePrice.textContent = rupiahFormat.format(product.storePrice);
+  showMargin(card.querySelector('.rsp-margin'), product.rsp, product.storePrice);
+  attachActualMargin(card, product);
   if (barcodesWithDifferentPrices.has(product.barcodeKey)) {
     const date = document.createElement('p');
     date.className = 'effective-date';
